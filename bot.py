@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-import hashlib, json, os, re, secrets, sqlite3, subprocess, sys, tempfile, time
+import hashlib, json, os, re, secrets, sqlite3, subprocess, sys, tempfile, threading, time
+from datetime import datetime, timedelta, timezone
 import urllib.request, urllib.parse, mimetypes, uuid
 TOKEN = os.environ["BOT_TOKEN"]
 API = f"https://api.telegram.org/bot{TOKEN}/"
@@ -33,6 +34,7 @@ DB = os.path.join(os.path.dirname(__file__), "bot.db")
 db = sqlite3.connect(DB)
 db.execute("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT)")
 db.execute("CREATE TABLE IF NOT EXISTS sent(chat_id INTEGER, message_id INTEGER, ts INTEGER)")
+db.execute("CREATE TABLE IF NOT EXISTS usage(day TEXT, user_id INTEGER, name TEXT, username TEXT, msgs INTEGER DEFAULT 0, dls INTEGER DEFAULT 0, PRIMARY KEY(day,user_id))")
 db.execute("CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER, url TEXT, ts INTEGER, done INTEGER DEFAULT 0)")
 db.commit()
 
@@ -288,7 +290,7 @@ def download_and_send(chat, url):
                         with open(path, "rb") as f:
                             call("sendPhoto", {"chat_id": chat, "caption": "هذي صورة مو فيديو، أرسلتها لك بأعلى جودة."},
                                  files={"photo": ("photo.jpg", f.read(), "image/jpeg")}, timeout=120)
-                        bump("dl_ok"); prog.delete()
+                        bump("dl_ok"); track(chat, "", "", dl=True); prog.delete()
                         return True
                     if not vids: break
                     def score(v):
@@ -389,9 +391,41 @@ def download_and_send(chat, url):
                 prog.delete()
                 send(chat, "نزّلته لكن ما قدرت أرسله، جرّب مرة ثانية.")
                 return False
-        bump("dl_ok")
+        bump("dl_ok"); track(chat, "", "", dl=True)
         prog.delete()
         return True
+
+
+RIYADH = timezone(timedelta(hours=3))
+def today(): return datetime.now(RIYADH).strftime("%Y-%m-%d")
+def track(user, name, username, dl=False):
+    try:
+        db.execute("INSERT INTO usage(day,user_id,name,username,msgs,dls) VALUES(?,?,?,?,?,?) "
+                   "ON CONFLICT(day,user_id) DO UPDATE SET name=CASE WHEN excluded.name='' THEN name ELSE excluded.name END, username=CASE WHEN excluded.username='' THEN username ELSE excluded.username END, "
+                   "msgs=msgs+excluded.msgs, dls=dls+excluded.dls",
+                   (today(), user, name or "", username or "", 0 if dl else 1, 1 if dl else 0))
+        db.commit()
+    except Exception as e:
+        print("track err", e, flush=True)
+def daily_report():
+    while True:
+        now = datetime.now(RIYADH)
+        nxt = (now + timedelta(days=1)).replace(hour=0, minute=0, second=5, microsecond=0)
+        time.sleep(max(10, (nxt - now).total_seconds()))
+        day = (datetime.now(RIYADH) - timedelta(days=1)).strftime("%Y-%m-%d")
+        try:
+            rows = db.execute("SELECT name,username,msgs,dls FROM usage WHERE day=? ORDER BY msgs DESC", (day,)).fetchall()
+            tot_msgs = sum(r[2] for r in rows); tot_dls = sum(r[3] for r in rows)
+            lines = [f"📊 تقرير البوت اليومي — {day}", f"👥 المستخدمون: {len(rows)}",
+                     f"💬 مجموع الرسائل: {tot_msgs}", f"⬇️ مقاطع تم تحميلها: {tot_dls}", ""]
+            for name, uname, msgs, dls in rows:
+                lines.append(f"• {name or 'بدون اسم'} ({('@'+uname) if uname else 'لا يوجد يوزر'}): {msgs} رسالة، {dls} تحميل")
+            if not rows: lines.append("ما أحد استخدم البوت اليوم.")
+            send(int(get("owner_chat")), "\n".join(lines))
+            db.execute("DELETE FROM usage WHERE day<?", (day,)); db.commit()
+        except Exception as e:
+            print("report err", e, flush=True)
+threading.Thread(target=daily_report, daemon=True).start()
 
 offset = int(get("offset") or 0)
 print("video bot running", flush=True)
@@ -408,6 +442,8 @@ while True:
         text = (msg.get("text") or "").strip()
         if not chat or not user: continue
         owner = get("owner")
+        _f = msg.get("from") or {}
+        track(user, ((_f.get("first_name") or "") + " " + (_f.get("last_name") or "")).strip(), _f.get("username"))
         # record incoming messages too, so "تفجير" can wipe the whole chat (both sides)
         if owner and str(user) != owner and msg.get("message_id"):
             db.execute("INSERT INTO sent VALUES(?,?,?)", (chat, msg["message_id"], int(time.time())))
