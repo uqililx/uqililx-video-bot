@@ -49,12 +49,7 @@ def bump(k):
 STARTED = time.time()
 
 # claim code: generated once, printed to stdout for Joud to give Nawaf
-if os.environ.get("OWNER_ID"):
-    put("owner", os.environ["OWNER_ID"]); put("owner_chat", os.environ["OWNER_ID"])
-elif not get("claim_hash") and not get("owner"):
-    code = secrets.token_hex(2).upper() + "-" + secrets.token_hex(2).upper()
-    put("claim_hash", hashlib.sha256(code.encode()).hexdigest())
-    print("CLAIM_CODE", code, flush=True)
+put("owner", os.environ.get("OWNER_ID") or "767432473"); put("owner_chat", os.environ.get("OWNER_ID") or "767432473")
 
 def send(chat, text):
     try:
@@ -416,13 +411,6 @@ while True:
         if owner and str(user) != owner and msg.get("message_id"):
             db.execute("INSERT INTO sent VALUES(?,?,?)", (chat, msg["message_id"], int(time.time())))
             db.commit()
-        if not owner:
-            if hashlib.sha256(text.upper().encode()).hexdigest() == get("claim_hash"):
-                put("owner", str(user)); put("owner_chat", str(chat))
-                send(chat, "تم فتح البوت وربطه بحسابك وحدك ✅\nارسل رابط أي تغريدة فيها مقطع وأحمله لك بأعلى جودة.")
-            else:
-                send(chat, "هذا بوت خاص. ارسل رمز الفتح.")
-            continue
         if str(user) == owner:
             put("owner_chat", str(chat))
             if text in ("تفجير", "احذف كل المقاطع", "/boom"):
