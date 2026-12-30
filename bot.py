@@ -173,7 +173,7 @@ def savetwitter_download(url, td):
              "-H", "Referer: https://savetwitter.net/",
              "--data-urlencode", f"q={url}", "--data", "lang=en&cftoken="],
             capture_output=True, text=True, timeout=40)
-        html = r.stdout or ""
+        html = (r.stdout or "").replace("\\/", "/")
         links = re.findall(r'href="(https://dl\.snapcdn\.app/get\?token=[^"]+)"[^>]*>\s*Download MP4 \((\d+)p\)', html)
         if not links:
             print("savetwitter no links", html[:200], flush=True)
