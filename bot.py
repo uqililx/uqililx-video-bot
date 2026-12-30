@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-import hashlib, json, os, re, secrets, sqlite3, sys, tempfile, time
+import hashlib, json, os, re, secrets, sqlite3, subprocess, sys, tempfile, time
 import urllib.request, urllib.parse, mimetypes, uuid
 TOKEN = os.environ["BOT_TOKEN"]
 API = f"https://api.telegram.org/bot{TOKEN}/"
@@ -9,8 +9,13 @@ def call(method, payload=None, files=None, timeout=120):
         body = b""
         for k, v in (payload or {}).items():
             body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode()
-        for k, path in files.items():
-            body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"; filename=\"{os.path.basename(path)}\"\r\nContent-Type: {mimetypes.guess_type(path)[0] or 'application/octet-stream'}\r\n\r\n".encode() + open(path,"rb").read() + b"\r\n"
+        for k, v in files.items():
+            if isinstance(v, tuple):
+                fname, data, ctype = v
+            else:
+                fname, data = os.path.basename(v), open(v, "rb").read()
+                ctype = mimetypes.guess_type(v)[0] or "application/octet-stream"
+            body += f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"; filename=\"{fname}\"\r\nContent-Type: {ctype}\r\n\r\n".encode() + data + b"\r\n"
         body += f"--{boundary}--\r\n".encode()
         req = urllib.request.Request(API+method, data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
     else:
