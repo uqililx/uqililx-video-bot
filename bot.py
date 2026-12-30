@@ -44,7 +44,9 @@ def bump(k):
 STARTED = time.time()
 
 # claim code: generated once, printed to stdout for Joud to give Nawaf
-if not get("claim_hash") and not get("owner"):
+if os.environ.get("OWNER_ID"):
+    put("owner", os.environ["OWNER_ID"]); put("owner_chat", os.environ["OWNER_ID"])
+elif not get("claim_hash") and not get("owner"):
     code = secrets.token_hex(2).upper() + "-" + secrets.token_hex(2).upper()
     put("claim_hash", hashlib.sha256(code.encode()).hexdigest())
     print("CLAIM_CODE", code, flush=True)
