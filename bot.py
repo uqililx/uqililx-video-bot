@@ -176,6 +176,7 @@ def savetwitter_download(url, td):
         html = r.stdout or ""
         links = re.findall(r'href="(https://dl\.snapcdn\.app/get\?token=[^"]+)"[^>]*>\s*Download MP4 \((\d+)p\)', html)
         if not links:
+            print("savetwitter no links", html[:200], flush=True)
             return None
         best = max(links, key=lambda x: int(x[1]))[0].replace("&amp;", "&")
         path = os.path.join(td, "v.mp4")
