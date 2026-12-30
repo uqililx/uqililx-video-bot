@@ -149,6 +149,45 @@ def make_thumbnail(path, td):
             continue
     return None
 
+def cookie_file():
+    at, ct = os.environ.get("X_AUTH_TOKEN"), os.environ.get("X_CT0")
+    if not (at and ct):
+        return os.environ.get("X_COOKIES_FILE") or None
+    path = "/tmp/x_cookies.txt"
+    with open(path, "w") as f:
+        f.write("# Netscape HTTP Cookie File\n")
+        for name, val in (("auth_token", at), ("ct0", ct)):
+            f.write(f".x.com\tTRUE\t/\tTRUE\t2000000000\t{name}\t{val}\n")
+    return path
+
+def savetwitter_download(url, td):
+    """Fast lane: savetwitter API returns direct MP4 links, incl. sensitive clips."""
+    try:
+        r = subprocess.run(
+            ["curl", "-s", "-m", "25", "-X", "POST",
+             "https://savetwitter.net/api/ajaxSearch",
+             "-H", "X-Requested-With: XMLHttpRequest",
+             "-H", "Origin: https://savetwitter.net",
+             "-H", "Referer: https://savetwitter.net/",
+             "--data-urlencode", f"q={url}", "--data", "lang=en&cftoken="],
+            capture_output=True, text=True, timeout=40)
+        html = r.stdout or ""
+        links = re.findall(r'href="(https://dl\.snapcdn\.app/get\?token=[^"]+)"[^>]*>\s*Download MP4 \((\d+)p\)', html)
+        if not links:
+            return None
+        best = max(links, key=lambda x: int(x[1]))[0].replace("&amp;", "&")
+        path = os.path.join(td, "v.mp4")
+        subprocess.run(
+            ["curl", "-sL", "--retry", "3", "--retry-all-errors",
+             "--connect-timeout", "10", "--max-time", "600",
+             "-A", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+             "-o", path, best], check=True, timeout=660)
+        if os.path.exists(path) and os.path.getsize(path) > 10240:
+            return path
+    except Exception as e:
+        print("savetwitter err", e, flush=True)
+    return None
+
 def download_and_send(chat, url):
     prog = Progress(chat)
     import yt_dlp
@@ -159,11 +198,11 @@ def download_and_send(chat, url):
                 "merge_output_format": "mp4", "progress_hooks": [prog.hook],
                 "match_filter": lambda info, *, incomplete: "too_long" if (info.get("duration") or 0) > 600 else None,
                 "retries": 3, "fragment_retries": 3, "socket_timeout": 15,
-                "cookiefile": os.environ.get("X_COOKIES_FILE") or None,
+                "cookiefile": cookie_file(),
                 "http_headers": {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"}}
-        path = None; last_err = None
+        path = savetwitter_download(url, td); last_err = None
         # try each Twitter API route yt-dlp supports; one often works when another fails
-        for api in ("graphql", "syndication", None, "legacy"):  # fastest working route first
+        for api in (() if path else ("graphql",)):  # fast lane first, one yt-dlp route after
             o = dict(opts)
             if api:
                 o["extractor_args"] = {"twitter": {"api": [api]}}
