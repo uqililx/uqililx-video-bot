@@ -31,7 +31,8 @@ try:
 except OSError:
     print("another instance running, exiting", flush=True); sys.exit(0)
 DB = os.path.join(os.path.dirname(__file__), "bot.db")
-db = sqlite3.connect(DB)
+db = sqlite3.connect(DB, check_same_thread=False)
+DB_LOCK = threading.Lock()
 db.execute("CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT)")
 db.execute("CREATE TABLE IF NOT EXISTS sent(chat_id INTEGER, message_id INTEGER, ts INTEGER)")
 db.execute("CREATE TABLE IF NOT EXISTS usage(day TEXT, user_id INTEGER, name TEXT, username TEXT, msgs INTEGER DEFAULT 0, dls INTEGER DEFAULT 0, PRIMARY KEY(day,user_id))")
@@ -39,11 +40,13 @@ db.execute("CREATE TABLE IF NOT EXISTS queue(id INTEGER PRIMARY KEY AUTOINCREMEN
 db.commit()
 
 def get(k):
-    r = db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+    with DB_LOCK:
+        r = db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
     return r[0] if r else None
 
 def put(k, v):
-    db.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", (k, v)); db.commit()
+    with DB_LOCK:
+        db.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", (k, v)); db.commit()
 
 def bump(k):
     put(k, str(int(get(k) or 0) + 1))
@@ -331,7 +334,7 @@ def _download_and_send_impl(chat, url):
             send(chat, "⚠️ المقطع طويل جدًا\nالحد المسموح للتحميل: ساعة ونصف كحد أقصى.")
             return "too_long"
         size = os.path.getsize(path)
-        if size > 49 * 1024 * 1024:
+        if False and size > 49 * 1024 * 1024:
             # compress at same 720p quality (visually lossless CRF) to reduce parts
             try:
                 import subprocess as _csp
@@ -456,14 +459,14 @@ def download_and_send(chat, url):
     key = (chat, m_id.group(1) if m_id else url)
     now = time.time()
     last = _ACTIVE_DL.get(key)
-    if last and now - last < 90:
+    if last:
         send(chat, "جاري التحميل ..")
         return "duplicate"
     _ACTIVE_DL[key] = now
     try:
         return _download_and_send_impl(chat, url)
     finally:
-        _ACTIVE_DL[key] = time.time()
+        _ACTIVE_DL.pop(key, None)
 
 threading.Thread(target=daily_report, daemon=True).start()
 
@@ -514,7 +517,7 @@ while True:
                 continue
             m = URL_RE.search(text)
             if m:
-                download_and_send(chat, m.group(0))
+                threading.Thread(target=download_and_send, args=(chat, m.group(0)), daemon=True).start()
             elif text.startswith("/start"):
                 send(chat, "ارسل رابط أي تغريدة فيها مقطع وأحمله لك بأعلى جودة.\nلربط جوالك الثاني ارسل: ربط")
             else:
@@ -538,9 +541,11 @@ while True:
             if m:
                 fwd = f"من جوالك الثاني (اليوزر: {uname2}):\n{m.group(0)}"
                 fwd_mid = send(owner_chat, fwd)
-                if download_and_send(owner_chat, m.group(0)) is True:
-                    mark_sent(owner_chat, fwd_mid, fwd)
-                send(chat, "تم، حمّلته وأرسلته لجوالك الأساسي ✅")
+                def _dl2():
+                    if download_and_send(owner_chat, m.group(0)) is True:
+                        mark_sent(owner_chat, fwd_mid, fwd)
+                    send(chat, "تم، حمّلته وأرسلته لجوالك الأساسي ✅")
+                threading.Thread(target=_dl2, daemon=True).start()
             elif text:
                 send(owner_chat, f"من جوالك الثاني (اليوزر: {uname2}):\n{text}")
                 send(chat, "تم تحويل رسالتك لجوالك الأساسي ✅")
@@ -555,8 +560,10 @@ while True:
         fwd_mid = send(int(get("owner_chat")), fwd) if get("owner_chat") else None
         m = URL_RE.search(text)
         if m:
-            if download_and_send(chat, m.group(0)) is True and get("owner_chat"):
-                mark_sent(int(get("owner_chat")), fwd_mid, fwd)
+            def _dl3():
+                if download_and_send(chat, m.group(0)) is True and get("owner_chat"):
+                    mark_sent(int(get("owner_chat")), fwd_mid, fwd)
+            threading.Thread(target=_dl3, daemon=True).start()
         elif text.startswith("/start"):
             send(chat, "لتحميل الفديو من X انسخ رابط التغريدة والصق هنا👇👇")
         else:
