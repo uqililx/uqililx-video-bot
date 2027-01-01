@@ -180,7 +180,8 @@ def savetwitter_download(url, td):
         if not links:
             print("savetwitter no links", html[:200], flush=True)
             return None
-        best = max(links, key=lambda x: int(x[1]))[0].replace("&amp;", "&")
+        _under = [x for x in links if int(x[1]) <= 720]
+        best = (max(_under, key=lambda x: int(x[1])) if _under else min(links, key=lambda x: int(x[1])))[0].replace("&amp;", "&")
         path = os.path.join(td, "v.mp4")
         subprocess.run(
             ["curl", "-sL", "--retry", "3", "--retry-all-errors",
@@ -198,7 +199,7 @@ def download_and_send(chat, url):
     import yt_dlp
     with tempfile.TemporaryDirectory() as td:
         # prefer Twitter's original progressive MP4 untouched (no merge/re-encode)
-        opts = {"format": "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best",
+        opts = {"format": "best[height<=720][ext=mp4][vcodec^=avc1]/best[height<=720][ext=mp4]/best[ext=mp4]/best",
                 "outtmpl": os.path.join(td, "v.%(ext)s"), "quiet": True, "no_warnings": True,
                 "merge_output_format": "mp4", "progress_hooks": [prog.hook],
                 "match_filter": lambda info, *, incomplete: "too_long" if (info.get("duration") or 0) > 5400 else None,
@@ -338,7 +339,7 @@ def download_and_send(chat, url):
                 dur = float(subprocess.check_output(
                     ["ffprobe", "-v", "error", "-show_entries", "format=duration",
                      "-of", "csv=p=0", path], timeout=60).strip())
-                base_n = math.ceil(size / (35 * 1024 * 1024))
+                base_n = math.ceil(size / (48 * 1024 * 1024))
                 parts = []
                 for mult in (1, 1.5, 2, 3, 4):
                     for f in os.listdir(td):
