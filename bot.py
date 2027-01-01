@@ -194,7 +194,7 @@ def savetwitter_download(url, td):
         print("savetwitter err", e, flush=True)
     return None
 
-def download_and_send(chat, url):
+def _download_and_send_impl(chat, url):
     prog = Progress(chat)
     import yt_dlp
     with tempfile.TemporaryDirectory() as td:
@@ -449,6 +449,22 @@ def daily_report():
             db.execute("DELETE FROM usage WHERE day<?", (day,)); db.commit()
         except Exception as e:
             print("report err", e, flush=True)
+
+_ACTIVE_DL = {}
+def download_and_send(chat, url):
+    m_id = re.search(r"status/(\d+)", url)
+    key = (chat, m_id.group(1) if m_id else url)
+    now = time.time()
+    last = _ACTIVE_DL.get(key)
+    if last and now - last < 90:
+        send(chat, "جاري التحميل ..")
+        return "duplicate"
+    _ACTIVE_DL[key] = now
+    try:
+        return _download_and_send_impl(chat, url)
+    finally:
+        _ACTIVE_DL[key] = time.time()
+
 threading.Thread(target=daily_report, daemon=True).start()
 
 offset = int(get("offset") or 0)
