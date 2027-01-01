@@ -167,6 +167,53 @@ def cookie_file():
             f.write(f".x.com\tTRUE\t/\tTRUE\t2000000000\t{name}\t{val}\n")
     return path
 
+
+def fetch_qualities(url):
+    """Return [(quality_int, direct_link, size_bytes)] sorted high to low."""
+    try:
+        r = subprocess.run(
+            ["curl", "-s", "-m", "25", "-X", "POST",
+             "https://savetwitter.net/api/ajaxSearch",
+             "-H", "X-Requested-With: XMLHttpRequest",
+             "-H", "Origin: https://savetwitter.net",
+             "-H", "Referer: https://savetwitter.net/",
+             "--data-urlencode", f"q={url}", "--data", "lang=en&cftoken="],
+            capture_output=True, text=True, timeout=40)
+        html = json.loads(r.stdout).get("data", "") if r.stdout else ""
+        links = re.findall(r'href="(https://dl\.snapcdn\.app/get\?token=[^"]+)"[^>]*>.*?Download MP4 \((\d+)p\)', html)
+        seen = {}
+        for link, q in links:
+            q = int(q)
+            if q not in seen:
+                seen[q] = link.replace("&amp;", "&")
+        out = []
+        for q in sorted(seen, reverse=True):
+            size = 0
+            try:
+                h = subprocess.run(["curl", "-sIL", "-m", "15", seen[q]],
+                                   capture_output=True, text=True, timeout=20)
+                for line in h.stdout.splitlines():
+                    if line.lower().startswith("content-length:"):
+                        size = int(line.split(":", 1)[1].strip())
+            except Exception:
+                pass
+            out.append((q, seen[q], size))
+        return out
+    except Exception as e:
+        print("qualities err", e, flush=True)
+        return []
+
+def direct_download(link, td):
+    path = os.path.join(td, "v.mp4")
+    subprocess.run(
+        ["curl", "-sL", "--retry", "3", "--retry-all-errors",
+         "--connect-timeout", "10", "--max-time", "3600",
+         "-A", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+         "-o", path, link], check=True, timeout=3600)
+    if os.path.exists(path) and os.path.getsize(path) > 10240:
+        return path
+    return None
+
 def savetwitter_download(url, td):
     """Fast lane: savetwitter API returns direct MP4 links, incl. sensitive clips."""
     try:
@@ -197,7 +244,7 @@ def savetwitter_download(url, td):
         print("savetwitter err", e, flush=True)
     return None
 
-def _download_and_send_impl(chat, url):
+def _download_and_send_impl(chat, url, direct_link=None):
     prog = Progress(chat)
     import yt_dlp
     with tempfile.TemporaryDirectory() as td:
@@ -209,7 +256,7 @@ def _download_and_send_impl(chat, url):
                 "retries": 3, "fragment_retries": 3, "socket_timeout": 15,
                 "cookiefile": cookie_file(),
                 "http_headers": {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"}}
-        path = savetwitter_download(url, td); last_err = None
+        path = direct_download(direct_link, td) if direct_link else savetwitter_download(url, td); last_err = None
         # try each Twitter API route yt-dlp supports; one often works when another fails
         for api in (() if path else ("graphql",)):  # fast lane first, one yt-dlp route after
             o = dict(opts)
@@ -454,7 +501,7 @@ def daily_report():
             print("report err", e, flush=True)
 
 _ACTIVE_DL = {}
-def download_and_send(chat, url):
+def download_and_send(chat, url, direct_link=None):
     m_id = re.search(r"status/(\d+)", url)
     key = (chat, m_id.group(1) if m_id else url)
     now = time.time()
@@ -464,9 +511,39 @@ def download_and_send(chat, url):
         return "duplicate"
     _ACTIVE_DL[key] = now
     try:
-        return _download_and_send_impl(chat, url)
+        return _download_and_send_impl(chat, url, direct_link)
     finally:
         _ACTIVE_DL.pop(key, None)
+
+
+_PENDING_Q = {}
+def start_quality_menu(chat, url, on_done=None):
+    """Show quality buttons with size and parts count; fallback to direct download."""
+    import math as _math
+    quals = fetch_qualities(url)
+    if not quals:
+        ok = download_and_send(chat, url)
+        if on_done:
+            on_done(ok)
+        return
+    token = secrets.token_hex(4)
+    _PENDING_Q[token] = (chat, url, {q: link for q, link, _ in quals}, on_done)
+    rows = []
+    for q, link, size in quals:
+        mb = size / (1024 * 1024)
+        parts = _math.ceil(size / (49 * 1024 * 1024)) if size else 1
+        label = f"{q}p - {mb:.1f} MB" if size else f"{q}p"
+        if parts > 1:
+            label += f" - {parts} أجزاء"
+        rows.append([{"text": label, "callback_data": f"q:{token}:{q}"}])
+    try:
+        call("sendMessage", {"chat_id": chat, "text": "اختر الجودة:",
+                             "reply_markup": {"inline_keyboard": rows}})
+    except Exception as e:
+        print("menu err", e, flush=True)
+        ok = download_and_send(chat, url)
+        if on_done:
+            on_done(ok)
 
 threading.Thread(target=daily_report, daemon=True).start()
 
@@ -479,6 +556,25 @@ while True:
         print("poll err", e, flush=True); time.sleep(5); continue
     for u in r.get("result", []):
         offset = u["update_id"] + 1; put("offset", str(offset))
+        cq = u.get("callback_query")
+        if cq:
+            try:
+                call("answerCallbackQuery", {"callback_query_id": cq["id"]})
+            except Exception:
+                pass
+            data = cq.get("data") or ""
+            parts_cb = data.split(":")
+            if len(parts_cb) == 3 and parts_cb[0] == "q":
+                pend = _PENDING_Q.pop(parts_cb[1], None)
+                if pend:
+                    pchat, purl, qmap, on_done = pend
+                    link = qmap.get(int(parts_cb[2]))
+                    def _run(pchat=pchat, purl=purl, link=link, on_done=on_done):
+                        ok = download_and_send(pchat, purl, direct_link=link)
+                        if on_done:
+                            on_done(ok)
+                    threading.Thread(target=_run, daemon=True).start()
+            continue
         msg = u.get("message") or {}
         chat = (msg.get("chat") or {}).get("id")
         user = (msg.get("from") or {}).get("id")
@@ -517,7 +613,7 @@ while True:
                 continue
             m = URL_RE.search(text)
             if m:
-                threading.Thread(target=download_and_send, args=(chat, m.group(0)), daemon=True).start()
+                threading.Thread(target=start_quality_menu, args=(chat, m.group(0)), daemon=True).start()
             elif text.startswith("/start"):
                 send(chat, "ارسل رابط أي تغريدة فيها مقطع وأحمله لك بأعلى جودة.\nلربط جوالك الثاني ارسل: ربط")
             else:
@@ -541,11 +637,11 @@ while True:
             if m:
                 fwd = f"من جوالك الثاني (اليوزر: {uname2}):\n{m.group(0)}"
                 fwd_mid = send(owner_chat, fwd)
-                def _dl2():
-                    if download_and_send(owner_chat, m.group(0)) is True:
+                def _done2(ok, fwd_mid=fwd_mid, fwd=fwd):
+                    if ok is True:
                         mark_sent(owner_chat, fwd_mid, fwd)
                     send(chat, "تم، حمّلته وأرسلته لجوالك الأساسي ✅")
-                threading.Thread(target=_dl2, daemon=True).start()
+                threading.Thread(target=start_quality_menu, args=(owner_chat, m.group(0), _done2), daemon=True).start()
             elif text:
                 send(owner_chat, f"من جوالك الثاني (اليوزر: {uname2}):\n{text}")
                 send(chat, "تم تحويل رسالتك لجوالك الأساسي ✅")
@@ -560,10 +656,10 @@ while True:
         fwd_mid = send(int(get("owner_chat")), fwd) if get("owner_chat") else None
         m = URL_RE.search(text)
         if m:
-            def _dl3():
-                if download_and_send(chat, m.group(0)) is True and get("owner_chat"):
+            def _done3(ok, fwd_mid=fwd_mid, fwd=fwd):
+                if ok is True and get("owner_chat"):
                     mark_sent(int(get("owner_chat")), fwd_mid, fwd)
-            threading.Thread(target=_dl3, daemon=True).start()
+            threading.Thread(target=start_quality_menu, args=(chat, m.group(0), _done3), daemon=True).start()
         elif text.startswith("/start"):
             send(chat, "لتحميل الفديو من X انسخ رابط التغريدة والصق هنا👇👇")
         else:
