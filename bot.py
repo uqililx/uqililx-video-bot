@@ -331,6 +331,21 @@ def download_and_send(chat, url):
             send(chat, "⚠️ المقطع طويل جدًا\nالحد المسموح للتحميل: ساعة ونصف كحد أقصى.")
             return "too_long"
         size = os.path.getsize(path)
+        if size > 49 * 1024 * 1024:
+            # compress at same 720p quality (visually lossless CRF) to reduce parts
+            try:
+                import subprocess as _csp
+                comp = os.path.join(td, "comp.mp4")
+                _csp.run(["ffmpeg", "-y", "-v", "error", "-i", path,
+                          "-vf", r"scale=-2:min(720\,ih)", "-c:v", "libx264", "-crf", "23",
+                          "-preset", "veryfast", "-c:a", "aac", "-b:a", "128k",
+                          "-movflags", "+faststart", comp],
+                         check=True, timeout=1800)
+                if os.path.exists(comp) and 10240 < os.path.getsize(comp) < size:
+                    path = comp
+                    size = os.path.getsize(path)
+            except Exception as e:
+                print("compress err", e, flush=True)
         parts = [path]
         if size > 49 * 1024 * 1024:
             # split long clips into <49MB parts (Telegram bot limit) without re-encoding
