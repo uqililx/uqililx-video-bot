@@ -184,7 +184,7 @@ def savetwitter_download(url, td):
         path = os.path.join(td, "v.mp4")
         subprocess.run(
             ["curl", "-sL", "--retry", "3", "--retry-all-errors",
-             "--connect-timeout", "10", "--max-time", "600",
+             "--connect-timeout", "10", "--max-time", "3600",
              "-A", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
              "-o", path, best], check=True, timeout=660)
         if os.path.exists(path) and os.path.getsize(path) > 10240:
@@ -201,7 +201,7 @@ def download_and_send(chat, url):
         opts = {"format": "best[ext=mp4][vcodec^=avc1]/best[ext=mp4]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best",
                 "outtmpl": os.path.join(td, "v.%(ext)s"), "quiet": True, "no_warnings": True,
                 "merge_output_format": "mp4", "progress_hooks": [prog.hook],
-                "match_filter": lambda info, *, incomplete: "too_long" if (info.get("duration") or 0) > 600 else None,
+                "match_filter": lambda info, *, incomplete: "too_long" if (info.get("duration") or 0) > 5400 else None,
                 "retries": 3, "fragment_retries": 3, "socket_timeout": 15,
                 "cookiefile": cookie_file(),
                 "http_headers": {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15"}}
@@ -227,7 +227,7 @@ def download_and_send(chat, url):
                     except OSError: pass
         if not path and last_err and "too_long" in str(last_err):
             prog.delete()
-            send(chat, "⚠️ المقطع طويل جدًا\nالحد المسموح للتحميل: ١٠ دقائق كحد أقصى.")
+            send(chat, "⚠️ المقطع طويل جدًا\nالحد المسموح للتحميل: ساعة ونصف كحد أقصى.")
             return "too_long"
         if not path:
             # fallback: FxTwitter / VxTwitter public APIs for highest-bitrate mp4
@@ -302,7 +302,7 @@ def download_and_send(chat, url):
                     prog.update(50, force=True)
                     subprocess.run(
                         ["curl", "-sL", "--http1.1", "--retry", "4", "--retry-all-errors",
-                         "--connect-timeout", "15", "--max-time", "600",
+                         "--connect-timeout", "15", "--max-time", "3600",
                          "-A", "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
                          "-o", path, best["url"]], check=True, timeout=660)
                     if not os.path.exists(path) or os.path.getsize(path) < 10240:
@@ -325,9 +325,9 @@ def download_and_send(chat, url):
             _dur = float(_sp.check_output(["ffprobe","-v","error","-show_entries","format=duration","-of","csv=p=0",path], timeout=60).strip() or 0)
         except Exception:
             _dur = 0
-        if _dur > 600:
+        if _dur > 5400:
             prog.delete()
-            send(chat, "⚠️ المقطع طويل جدًا\nالحد المسموح للتحميل: ١٠ دقائق كحد أقصى.")
+            send(chat, "⚠️ المقطع طويل جدًا\nالحد المسموح للتحميل: ساعة ونصف كحد أقصى.")
             return "too_long"
         size = os.path.getsize(path)
         parts = [path]
@@ -344,7 +344,7 @@ def download_and_send(chat, url):
                     ["ffmpeg", "-y", "-v", "error", "-i", path, "-c", "copy",
                      "-f", "segment", "-segment_time", str(seg),
                      "-reset_timestamps", "1", os.path.join(td, "part%03d.mp4")],
-                    check=True, timeout=600)
+                    check=True, timeout=1800)
                 parts = sorted(os.path.join(td, f) for f in os.listdir(td)
                                if f.startswith("part") and f.endswith(".mp4"))
                 if not parts or any(os.path.getsize(p) > 49 * 1024 * 1024 for p in parts):
