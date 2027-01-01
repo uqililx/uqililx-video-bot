@@ -338,15 +338,23 @@ def download_and_send(chat, url):
                 dur = float(subprocess.check_output(
                     ["ffprobe", "-v", "error", "-show_entries", "format=duration",
                      "-of", "csv=p=0", path], timeout=60).strip())
-                n = math.ceil(size / (42 * 1024 * 1024))
-                seg = max(10, int(dur / n))
-                subprocess.run(
-                    ["ffmpeg", "-y", "-v", "error", "-i", path, "-c", "copy",
-                     "-f", "segment", "-segment_time", str(seg),
-                     "-reset_timestamps", "1", os.path.join(td, "part%03d.mp4")],
-                    check=True, timeout=1800)
-                parts = sorted(os.path.join(td, f) for f in os.listdir(td)
-                               if f.startswith("part") and f.endswith(".mp4"))
+                base_n = math.ceil(size / (35 * 1024 * 1024))
+                parts = []
+                for mult in (1, 1.5, 2, 3, 4):
+                    for f in os.listdir(td):
+                        if f.startswith("part") and f.endswith(".mp4"):
+                            os.remove(os.path.join(td, f))
+                    n = max(2, math.ceil(base_n * mult))
+                    seg = max(5, int(dur / n))
+                    subprocess.run(
+                        ["ffmpeg", "-y", "-v", "error", "-i", path, "-c", "copy",
+                         "-f", "segment", "-segment_time", str(seg),
+                         "-reset_timestamps", "1", os.path.join(td, "part%03d.mp4")],
+                        check=True, timeout=1800)
+                    parts = sorted(os.path.join(td, f) for f in os.listdir(td)
+                                   if f.startswith("part") and f.endswith(".mp4"))
+                    if parts and all(os.path.getsize(p) <= 49 * 1024 * 1024 for p in parts):
+                        break
                 if not parts or any(os.path.getsize(p) > 49 * 1024 * 1024 for p in parts):
                     raise RuntimeError("split parts too large")
             except Exception as e:
