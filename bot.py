@@ -338,7 +338,7 @@ def download_and_send(chat, url):
                 comp = os.path.join(td, "comp.mp4")
                 _csp.run(["ffmpeg", "-y", "-v", "error", "-i", path,
                           "-vf", r"scale=-2:min(720\,ih)", "-c:v", "libx264", "-crf", "23",
-                          "-preset", "veryfast", "-c:a", "aac", "-b:a", "128k",
+                          "-preset", "ultrafast", "-c:a", "aac", "-b:a", "128k",
                           "-movflags", "+faststart", comp],
                          check=True, timeout=1800)
                 if os.path.exists(comp) and 10240 < os.path.getsize(comp) < size:
